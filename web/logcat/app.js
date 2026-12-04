@@ -404,10 +404,16 @@
   }
 
   function killActivePty() {
-    if (!state.activeSessionId) return;
-    const sid = state.activeSessionId;
-    state.activeSessionId = null;
-    postHost({ op: "pty-kill", sessionId: sid });
+    if (state.activeSessionId) {
+      const sid = state.activeSessionId;
+      state.activeSessionId = null;
+      postHost({ op: "pty-kill", sessionId: sid });
+    }
+    // 会话已结束即视为非流式：避免面板隐藏（pagehide 清理）后重复进入时，
+    // 因 streamState 仍残留 "streaming" 而跳过重启，导致只显示 "Listening…" 无日志。
+    if (state.streamState === "streaming") {
+      state.streamState = "stopped";
+    }
   }
 
   function startLogcatStream(serial) {
@@ -768,7 +774,9 @@
       state.filteredIndices = [];
       state.autoFollow = true;
       startLogcatStream(state.serial);
-    } else if (state.serial && !state.activeSessionId && state.streamState !== "streaming") {
+    } else if (state.serial && !state.activeSessionId) {
+      // 同设备重新进入/上下文刷新时，若已无活动会话（如面板隐藏被 pagehide 清理），
+      // 重新拉起流；不再依赖 streamState 判定，避免状态残留导致永远不重启。
       startLogcatStream(state.serial);
     }
 
@@ -985,6 +993,19 @@
   // Clean up PTY on frame teardown so no orphan `adb logcat` process remains.
   window.addEventListener("beforeunload", killActivePty);
   window.addEventListener("pagehide", killActivePty);
+
+  // 面板重新可见时，若流已在隐藏期间被清理，则自动重新拉起，避免只显示 "Listening…"。
+  function resumeStreamIfNeeded() {
+    if (state.serial && !state.activeSessionId) {
+      startLogcatStream(state.serial);
+    }
+  }
+  window.addEventListener("pageshow", resumeStreamIfNeeded);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      resumeStreamIfNeeded();
+    }
+  });
 
   if (bridge && typeof bridge.onMessage === "function") {
     bridge.onMessage(handleIncomingMessage);
