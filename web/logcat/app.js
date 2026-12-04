@@ -246,8 +246,8 @@
       return !opts.appOnly && opts.tokens.length === 0 && opts.minLevelOrder <= LEVEL_ORDER.I;
     }
 
-    if (opts.appOnly && opts.activePid) {
-      if (entry.pid !== opts.activePid) return false;
+    if (opts.appOnly && opts.activePids.length > 0) {
+      if (opts.activePids.indexOf(entry.pid) === -1) return false;
     }
 
     const entryOrder = LEVEL_ORDER[entry.level] !== undefined ? LEVEL_ORDER[entry.level] : 0;
@@ -356,6 +356,8 @@
     packageName: null,
     namespace: null,
     pid: null,
+    // 该应用当前所有运行进程的 PID 集合（后端 `pidof <pkg>`，含多进程/重启漂移后的新 PID）。
+    pids: [],
     devices: [],
     maxLines: 10000,
     minLevel: "D",
@@ -463,7 +465,7 @@
   function rebuildFilteredIndices() {
     const opts = {
       appOnly: state.appOnly && Boolean(state.packageName),
-      activePid: state.pid,
+      activePids: state.pids && state.pids.length > 0 ? state.pids : (state.pid ? [state.pid] : []),
       minLevelOrder: LEVEL_ORDER[state.minLevel] !== undefined ? LEVEL_ORDER[state.minLevel] : 0,
       caseSensitive: state.caseSensitive,
       tokens: state.compiledQuery.tokens,
@@ -472,7 +474,7 @@
     const next = [];
     // If appOnly is enabled for a detected package that is NOT currently running (no PID),
     // show zero entries instead of noisy system logs, while surfacing the inline Start App CTA.
-    if (!(opts.appOnly && !opts.activePid)) {
+    if (!(opts.appOnly && opts.activePids.length === 0)) {
       const total = state.ring.length;
       for (let i = 0; i < total; i += 1) {
         const entry = state.ring.get(i);
@@ -562,7 +564,7 @@
     } else if (state.streamState === "error") {
       els.emptyTitle.textContent = "Logcat Stream Error";
       els.emptyHint.textContent = state.streamError || "Unable to stream `adb logcat`.";
-    } else if (state.appOnly && state.packageName && !state.pid) {
+    } else if (state.appOnly && state.packageName && state.pids.length === 0) {
       els.emptyTitle.textContent = `${state.packageName} is not running`;
       els.emptyHint.textContent =
         "Click Start App above to launch and attach PID automatically, or toggle package:mine off to inspect all device logs.";
@@ -645,8 +647,10 @@
       els.startAppBtn.classList.add("hidden");
     } else {
       els.appOnlyLabel.textContent = state.packageName;
-      if (state.pid) {
-        els.appPidLabel.textContent = `(${state.pid})`;
+      if (state.pids.length > 0) {
+        // 单进程显示 PID；多进程显示数量，避免长串 PID 挤压工具栏。
+        els.appPidLabel.textContent =
+          state.pids.length === 1 ? `(${state.pids[0]})` : `(${state.pids.length} PIDs)`;
         els.appOnlyDot.className = filterByApp ? "dot dot-ok" : "dot dot-idle";
         els.startAppBtn.classList.add("hidden");
       } else {
@@ -711,6 +715,8 @@
     state.packageName = msg.packageName || null;
     state.namespace = msg.namespace || null;
     state.pid = msg.pid || null;
+    // 优先采用 PID 集合（权威过滤依据）；缺省时回退 `pid` 单值。
+    state.pids = Array.isArray(msg.pids) && msg.pids.length > 0 ? msg.pids : (state.pid ? [state.pid] : []);
     state.devices = Array.isArray(msg.devices) ? msg.devices : [];
 
     if (Number.isFinite(msg.maxLines) && msg.maxLines >= 100) {
@@ -719,6 +725,7 @@
     }
 
     // 设备卡入口可指定初始 appOnly 开关（Logcat=仅本应用 / All Logs=全部日志）。
+    // 注意：该字段来自后端记忆，天然与 `pids` 在同一条 Context 中到达，故过滤立即生效。
     if (typeof msg.appOnly === "boolean") {
       state.appOnly = msg.appOnly;
       state.filterDirty = true;
@@ -830,9 +837,11 @@
       return;
     }
     state.appOnly = !state.appOnly;
-    if (state.appOnly && state.serial && !state.pid) {
+    if (state.appOnly && state.serial && state.pids.length === 0) {
       postHost({ type: "refreshPid", serial: state.serial, packageName: state.packageName });
     }
+    // 回传开关状态，后端记忆后让后续 Context 推送统一携带（避免被覆盖失效）。
+    postHost({ type: "setAppOnly", appOnly: state.appOnly });
     state.filterDirty = true;
     flushRender();
   });

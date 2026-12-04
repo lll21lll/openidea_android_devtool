@@ -45,6 +45,10 @@ pub enum HostToWebMsg {
         package_name: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pid: Option<String>,
+        /// 该应用当前所有运行进程的 PID 集合（`pidof <pkg>` 返回值）。
+        /// 前端 `package:mine` 按集合匹配，避免单 PID 快照因应用重启漂移而失配。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pids: Option<Vec<String>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         namespace: Option<String>,
         max_lines: usize,
@@ -100,6 +104,10 @@ pub enum WebToHostMsg {
         #[serde(default)]
         serial: Option<String>,
     },
+    /// 前端 `package:mine` 开关被用户手动切换时回传，后端记忆该状态，
+    /// 使后续所有 Context 推送统一携带（避免设备卡/刷新等推送覆盖失效）。
+    #[serde(rename_all = "camelCase")]
+    SetAppOnly { app_only: bool },
     #[serde(rename_all = "camelCase")]
     JumpToSource {
         class_name: String,
@@ -372,21 +380,38 @@ fn normalize_level_filter(level: &str) -> Option<String> {
 
 /// Queries the running process ID of `package` on `serial` via `adb shell pidof -s <pkg>`.
 pub fn query_app_pid(serial: &str, package: &str) -> Option<String> {
+    // `pidof -s` 返回第一个 PID；这里复用全集查询并取排序后首个，语义一致。
+    query_app_pids(serial, package).and_then(|pids| pids.into_iter().next())
+}
+
+/// Queries all running process IDs of `package` on `serial` via `adb shell pidof <pkg>`.
+///
+/// `pidof` 不加 `-s` 会返回该应用的所有进程 PID（主进程 + `android:process`/多进程子进程）。
+/// 相比单 PID（`-s` 只取第一个），PID 集合能覆盖多进程应用，且应用重启后 PID 即使漂移，
+/// 由前端"自愈"重查集合即可立即校正 —— 这是 Android Studio `package:mine` 的语义基础。
+pub fn query_app_pids(serial: &str, package: &str) -> Option<Vec<String>> {
     let valid_serial = validate_serial(serial).ok()?;
     let valid_pkg = validate_package_name(package).ok()?;
-    let out = run_adb_for_device_raw(valid_serial, &["shell", "pidof", "-s", valid_pkg]).ok()?;
+    let out = run_adb_for_device_raw(valid_serial, &["shell", "pidof", valid_pkg]).ok()?;
     if out.status != Some(0) {
         return None;
     }
-    let pid = out.stdout.trim();
-    if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) {
-        Some(pid.to_owned())
-    } else {
+    let mut pids: Vec<String> = out
+        .stdout
+        .split_whitespace()
+        .filter(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        .map(str::to_owned)
+        .collect();
+    pids.sort();
+    pids.dedup();
+    if pids.is_empty() {
         None
+    } else {
+        Some(pids)
     }
 }
 
-/// Polls `pidof -s <pkg>` up to `attempts` times right after launching an app.
+/// Polls `pidof <pkg>` up to `attempts` times right after launching an app.
 pub fn poll_app_pid(serial: &str, package: &str, attempts: usize) -> Option<String> {
     for _ in 0..attempts {
         if let Some(pid) = query_app_pid(serial, package) {
@@ -474,6 +499,7 @@ mod tests {
             model: Some("Pixel API 37".into()),
             package_name: Some("com.example.demo.debug".into()),
             pid: Some("4242".into()),
+            pids: Some(vec!["4242".into()]),
             namespace: Some("com.example.demo".into()),
             max_lines: 10_000,
             default_level: "D".into(),
@@ -497,6 +523,7 @@ mod tests {
             model: Some("Pixel API 37".into()),
             package_name: Some("com.example.demo.debug".into()),
             pid: Some("4242".into()),
+            pids: Some(vec!["4242".into()]),
             namespace: Some("com.example.demo".into()),
             max_lines: 10_000,
             default_level: "D".into(),

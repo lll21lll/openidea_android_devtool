@@ -122,6 +122,10 @@ pub struct AndroidOToolkit {
     // Current Device File Explorer (`android.files`) browsing mode & path.
     files_mode: BrowseMode,
     files_path: String,
+    // 最近一次生效的 Logcat `package:mine` 开关（`Some(true)`=仅本应用，`Some(false)`=全部日志）。
+    // 记忆后，后续 `ready`/`refreshContext`/`switchDevice` 等 Context 推送统一携带它，
+    // 避免设备卡入口设置 `appOnly=true` 后又被不带该字段的推送覆盖而表面失效。
+    logcat_app_only: Option<bool>,
 }
 
 impl Default for AndroidOToolkit {
@@ -151,6 +155,7 @@ impl Default for AndroidOToolkit {
             resource_cache: None,
             files_mode: BrowseMode::Device,
             files_path: "/sdcard".into(),
+            logcat_app_only: None,
         }
     }
 }
@@ -1600,11 +1605,20 @@ impl AndroidOToolkit {
             .cloned();
 
         let target_app = self.resolve_target_app();
-        let pid = match (&active_device, &target_app) {
+        let (pid, pids) = match (&active_device, &target_app) {
             (Some(dev), Some(app)) => {
-                logcat_bridge::query_app_pid(&dev.serial, &app.application_id)
+                // 采用 PID 集合（pidof <pkg> 全部进程），前端 package:mine 按集合过滤，
+                // 避免单 PID 快照因应用重启漂移而失配（截图 12418 实际已漂移为 12419）。
+                match logcat_bridge::query_app_pids(&dev.serial, &app.application_id) {
+                    Some(all) => {
+                        // pid 命名取集合首个（排序后）作为兼容字段；pids 全量才是过滤权威。
+                        let primary = all.first().cloned();
+                        (primary, Some(all))
+                    }
+                    None => (None, None),
+                }
             }
-            _ => None,
+            _ => (None, None),
         };
 
         let devices = self
@@ -1618,11 +1632,13 @@ impl AndroidOToolkit {
             model: active_device.as_ref().map(|d| d.display_name().to_owned()),
             package_name: target_app.as_ref().map(|t| t.application_id.clone()),
             pid,
+            pids,
             namespace: target_app.as_ref().and_then(|t| t.namespace.clone()),
             max_lines: settings.logcat_max_lines,
             default_level: settings.logcat_default_level,
             devices,
-            app_only: None,
+            // 携带记忆的 `package:mine` 开关状态；None 时前端保持自身默认，向后兼容。
+            app_only: self.logcat_app_only,
             status_message,
         }
     }
@@ -1768,6 +1784,12 @@ impl AndroidOToolkit {
                     }
                 }
             }
+            WebToHostMsg::SetAppOnly { app_only } => {
+                // 前端用户手动切换 `package:mine` 开关，仅记忆该状态；
+                // 前端本地已生效，无需回推，后续 Context 推送（refresh/切换设备等）
+                // 会自动携带记忆值保持一致。
+                self.logcat_app_only = Some(app_only);
+            }
             WebToHostMsg::JumpToSource {
                 class_name,
                 file_name,
@@ -1880,6 +1902,11 @@ impl AndroidOToolkit {
         self.ensure_loaded(ctx);
         if !self.devices_loaded || self.cached_devices.is_empty() {
             let _ = self.refresh_devices_inner(ctx);
+        }
+        // 先记忆设备卡入口的 appOnly 意图，再切换设备/推送上下文 —— 这样本次链路中
+        // `set_active_device` 内部触发的 Context 推送也会携带正确的 appOnly，避免旧值先行。
+        if let Some(v) = app_only {
+            self.logcat_app_only = Some(v);
         }
         if let Some(serial) = explicit_serial
             && validate_serial(serial).is_ok()

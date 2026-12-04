@@ -72,7 +72,8 @@
   <h1>差异记录：设备卡 Logcat/All Logs 按钮打开内置面板</h1>
   <div class="meta">
     日期：2026-12-04 · 类型：<span class="tag tag-change">行为变更</span> ·
-    关联 Issue：<a href="https://github.com/lyl21/openidea_android_devtool/issues/3">#3</a>
+    关联 Issue：<a href="https://github.com/lyl21/openidea_android_devtool/issues/3">#3</a> ·
+    <a href="https://github.com/lyl21/openidea_android_devtool/issues/4">#4</a>
   </div>
 
   <h2>一、现象</h2>
@@ -120,6 +121,30 @@
     <li>终端式 logcat 路线（<code>cmd_open_logcat_preset</code>）保留为注释与 <code>#[allow(dead_code)]</code> 备用，未删除。</li>
     <li><code>appOnly</code> 字段向后兼容：旧前端/旧版消息无该字段时保持默认开关；<code>None</code> 时序列化结果与旧版一致。</li>
   </ul>
+
+  <h2>六、后续修复：package:mine 过滤未生效（Issue #4）</h2>
+  <p>#3 上线后用户反馈：点击设备卡 <b>Logcat</b> 后，内置面板仍未按本应用过滤 —— 日志混入其它进程（截图 chip 为 PID 12418，实际日志行为 PID 12419）。经定位为两个叠加缺陷：</p>
+  <table>
+    <tr><th>缺陷</th><th>根因</th><th>修复</th></tr>
+    <tr>
+      <td>单 PID 快照失配</td>
+      <td><code>adb shell pidof -s &lt;pkg&gt;</code> 只返回第一个 PID；多进程应用（<code>android:process</code>）与应用重启后的 PID 漂移使单值精确比较失效。</td>
+      <td><code>query_app_pids</code> 改用 <code>pidof &lt;pkg&gt;</code> 取全部进程，<code>Context.pids</code> 下发 PID 集合；前端 <code>matchesEntry</code> 按集合匹配，单 <code>pid</code> 保留为兼容字段。</td>
+    </tr>
+    <tr>
+      <td>appOnly 被无关推送覆盖</td>
+      <td><code>app_only</code> 仅由设备卡入口单次携带；<code>ready</code>/<code>refreshContext</code>/<code>switchDevice</code> 等推送不带该字段。设备卡消息若在 WebView 就绪前发送会丢失，随后 <code>ready</code> 回推的 Context 无 <code>appOnly</code>，前端回落默认值。</td>
+      <td>后端新增 <code>logcat_app_only</code> 记忆，<code>build_logcat_context</code> 统一携带；前端手动切换通过 <code>SetAppOnly</code> 回传，保持双向一致。</td>
+    </tr>
+  </table>
+  <p><b>原子组件与组装</b>：</p>
+  <ul>
+    <li><b>PID 解析</b>：<code>query_app_pids</code>（纯查询，返回排序去重集合）作为独立原子；<code>query_app_pid</code> 与 <code>poll_app_pid</code> 复用它取首个，语义不变。</li>
+    <li><b>协议字段</b>：<code>HostToWebMsg::Context</code> 新增可选 <code>pids</code>；<code>WebToHostMsg</code> 新增 <code>SetAppOnly { app_only }</code>。</li>
+    <li><b>状态记忆</b>：<code>AndroidOToolkit.logcat_app_only</code> 单一事实源，被 <code>cmd_open_logcat_panel</code> 与 <code>SetAppOnly</code> 写入，被 <code>build_logcat_context</code> 读取。</li>
+    <li><b>前端过滤</b>：<code>state.pids</code> 为权威；<code>rebuildFilteredIndices</code>/<code>matchesEntry</code> 按集合过滤，缺省回退单 <code>pid</code>。</li>
+  </ul>
+  <p><b>验证</b>：<code>cargo test</code> 120 passed；<code>cargo clippy --all-targets</code> 零警告；<code>dist/plugin.wasm</code> 已重建（md5 与 target 产物一致）。</p>
 </main>
 </body>
 </html>
