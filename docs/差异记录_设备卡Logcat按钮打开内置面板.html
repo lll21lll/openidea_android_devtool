@@ -145,6 +145,14 @@
     <li><b>前端过滤</b>：<code>state.pids</code> 为权威；<code>rebuildFilteredIndices</code>/<code>matchesEntry</code> 按集合过滤，缺省回退单 <code>pid</code>。</li>
   </ul>
   <p><b>验证</b>：<code>cargo test</code> 120 passed；<code>cargo clippy --all-targets</code> 零警告；<code>dist/plugin.wasm</code> 已重建（md5 与 target 产物一致）。</p>
+
+  <h3>补充：过滤框默认展示 <code>package:mine</code></h3>
+  <p>用户进一步要求过滤框直观体现应用过滤（贴近 Android Studio）。实现：</p>
+  <ul>
+    <li>过滤解析器识别 <code>package:mine</code> / <code>package:all</code> 标记，<b>不参与逐行文本匹配</b>，避免整句被当作关键词而过滤掉全部日志。</li>
+    <li><code>syncPackageQuery()</code>：<code>appOnly</code> 开启且当前查询为空/仅 package 指令时，输入框默认填入 <code>package:mine</code>；关闭时清空该标记。用户输入的自定义查询不被覆盖。</li>
+    <li>实际过滤仍由 <code>appOnly</code> + PID 集合完成；<code>package:mine</code> 是同一状态的可见表达。</li>
+  </ul>
 </main>
 </body>
 </html>

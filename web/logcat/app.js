@@ -224,6 +224,10 @@
         }
       } else if (tok.startsWith("pid:") && tok.length > 4) {
         tokens.push({ kind: "pid", value: tok.slice(4) });
+      } else if (tok.startsWith("package:")) {
+        // `package:mine` / `package:all`：过滤由 appOnly 开关统一驱动，这里仅作识别，
+        // 避免被当成普通文本（如 `package:mine` 作为关键词会过滤掉全部日志）。
+        tokens.push({ kind: "package", value: norm(tok.slice(8)) });
       } else if (tok.length >= 2 && tok.startsWith("/") && tok.endsWith("/")) {
         const pattern = tok.slice(1, -1);
         try {
@@ -279,6 +283,9 @@
           break;
         case "text":
           if (tagNorm.indexOf(t.value) === -1 && msgNorm.indexOf(t.value) === -1) return false;
+          break;
+        case "package":
+          // 应用过滤由 `opts.appOnly` + PID 集合完成，此标记不参与逐行匹配。
           break;
         default:
           break;
@@ -460,6 +467,20 @@
       els.filterError.classList.add("hidden");
     }
     state.filterDirty = true;
+  }
+
+  // 让过滤框默认体现当前应用过滤意图：appOnly 开 → 显示 `package:mine`，关 → 清空该标记。
+  // 仅当用户尚未输入自定义查询（或当前仅是 package 指令）时同步，避免覆盖手输条件。
+  function syncPackageQuery() {
+    // 未检测到目标应用时不显示 `package:mine`，避免误导。
+    if (!state.packageName) return;
+    const q = state.query.trim();
+    if (q !== "" && !/^package:(mine|all)$/i.test(q)) return;
+    const next = state.appOnly ? "package:mine" : "";
+    if (next === state.query) return;
+    state.query = next;
+    els.filterInput.value = next;
+    recompFilter();
   }
 
   function rebuildFilteredIndices() {
@@ -730,6 +751,8 @@
       state.appOnly = msg.appOnly;
       state.filterDirty = true;
     }
+    // 过滤框默认体现应用过滤意图（appOnly 开 → 显示 package:mine，关 → 清空）。
+    syncPackageQuery();
 
     if (!state.levelInitialized && msg.defaultLevel && LEVEL_ORDER[msg.defaultLevel] !== undefined) {
       state.minLevel = msg.defaultLevel;
@@ -842,6 +865,8 @@
     }
     // 回传开关状态，后端记忆后让后续 Context 推送统一携带（避免被覆盖失效）。
     postHost({ type: "setAppOnly", appOnly: state.appOnly });
+    // 过滤框文本随开关同步：开 → package:mine，关 → package:all。
+    syncPackageQuery();
     state.filterDirty = true;
     flushRender();
   });
