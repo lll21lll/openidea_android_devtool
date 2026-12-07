@@ -2,7 +2,8 @@ use openidea_plugin::host;
 
 use crate::models::{AppTargetOverride, PersistedState, ScrcpyOptions};
 
-/// Global storage key for the last active Android device serial.
+/// Project-scoped storage key prefix for the last active Android device serial.
+/// （每个项目记住自己的活跃设备，避免跨项目串设备。）
 pub const KEY_ACTIVE_DEVICE: &str = "android.active_device";
 /// Project-scoped storage key prefix for [`AppTargetOverride`].
 pub const KEY_TARGET_OVERRIDE: &str = "android.target_override";
@@ -90,7 +91,9 @@ pub fn push_lru(list: &mut Vec<String>, item: &str, max_len: usize) -> bool {
 
 /// Hydrates [`PersistedState`] from `host::storage` (cold-start safe; corrupt JSON falls back to defaults).
 pub fn load_state(project_root: Option<&str>) -> PersistedState {
-    let active_device_serial = host::storage::get(KEY_ACTIVE_DEVICE)
+    // 活跃设备按项目隔离：每个项目记住自己的设备，避免串台。
+    let active_device_key = scoped_project_key(KEY_ACTIVE_DEVICE, project_root);
+    let active_device_serial = host::storage::get(&active_device_key)
         .ok()
         .flatten()
         .map(|s| s.trim().to_owned())
@@ -132,14 +135,16 @@ pub fn load_state(project_root: Option<&str>) -> PersistedState {
     }
 }
 
-/// Persists or clears the active Android device serial (`android.active_device`).
-pub fn save_active_device(serial: Option<&str>) {
+/// Persists or clears the project-scoped active Android device serial (`android.active_device.<hash>`).
+/// `project_root` 为 None 时退化为全局 key（无项目上下文，例如纯设备树操作）。
+pub fn save_active_device(project_root: Option<&str>, serial: Option<&str>) {
+    let key = scoped_project_key(KEY_ACTIVE_DEVICE, project_root);
     match serial.map(str::trim).filter(|s| !s.is_empty()) {
         Some(s) => {
-            let _ = host::storage::set(KEY_ACTIVE_DEVICE, s);
+            let _ = host::storage::set(&key, s);
         }
         None => {
-            let _ = host::storage::delete(KEY_ACTIVE_DEVICE);
+            let _ = host::storage::delete(&key);
         }
     }
 }
@@ -320,7 +325,8 @@ mod tests {
         let mock = MockHost::install().with_capabilities(&["storage"]);
 
         let mut state = PersistedState::default();
-        save_active_device(Some("3A121FDH300012"));
+        // 活跃设备按项目隔离：写入 /proj/alpha 的作用域。
+        save_active_device(Some("/proj/alpha"), Some("3A121FDH300012"));
         let override_cfg = AppTargetOverride {
             module_path: Some(":app".into()),
             variant_name: Some("freeDebug".into()),
@@ -351,9 +357,9 @@ mod tests {
         assert_eq!(restored.recent_deep_links[0], "myapp://item/12");
         assert_eq!(restored.scrcpy_options.max_size, 720);
 
-        // Different project sees global device/wifi but isolated target_override & deep links.
+        // Different project sees global wifi but isolated active_device, target_override & deep links.
         let other = load_state(Some("/proj/beta"));
-        assert_eq!(other.active_device_serial.as_deref(), Some("3A121FDH300012"));
+        assert_eq!(other.active_device_serial, None);
         assert_eq!(other.recent_wifi_hosts, vec!["192.168.1.23:5555"]);
         assert_eq!(other.target_override, None);
         assert!(other.recent_deep_links.is_empty());

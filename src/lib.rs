@@ -183,6 +183,10 @@ impl AndroidOToolkit {
             .as_ref()
             .and_then(project::scan_workspace_project);
 
+        // 项目级隔离：切换到另一项目时重置 Logcat `package:mine` 记忆。
+        // 该状态不属于 `PersistedState`（未持久化），不回带到同进程的其他项目。
+        self.logcat_app_only = None;
+
         if let Some(serial) = &self.state.active_device_serial {
             self.expanded_nodes.insert(device_key(serial));
         }
@@ -191,7 +195,8 @@ impl AndroidOToolkit {
 
     fn set_active_device(&mut self, serial: &str) {
         self.state.active_device_serial = Some(serial.to_owned());
-        state::save_active_device(Some(serial));
+        // 活跃设备按项目隔离存储，避免跨项目串台。
+        state::save_active_device(self.cached_project_root.as_deref(), Some(serial));
         self.expanded_nodes.insert(device_key(serial));
         self.last_status = format!("Active device: {serial}");
         self.sync_devices_view();
@@ -456,7 +461,7 @@ impl AndroidOToolkit {
             if !active_online && online.len() == 1 {
                 let only_serial = online[0].serial.clone();
                 self.state.active_device_serial = Some(only_serial.clone());
-                state::save_active_device(Some(&only_serial));
+                state::save_active_device(self.cached_project_root.as_deref(), Some(&only_serial));
                 self.expanded_nodes.insert(device_key(&only_serial));
             }
             self.sync_devices_view();
@@ -506,7 +511,7 @@ impl AndroidOToolkit {
                 if !active_online && online.len() == 1 {
                     let only_serial = online[0].serial.clone();
                     self.state.active_device_serial = Some(only_serial.clone());
-                    state::save_active_device(Some(&only_serial));
+                    state::save_active_device(self.cached_project_root.as_deref(), Some(&only_serial));
                     self.expanded_nodes.insert(device_key(&only_serial));
                 } else if let Some(active) = &self.state.active_device_serial {
                     self.expanded_nodes.insert(device_key(active));
@@ -3555,6 +3560,15 @@ pub fn build_device_status_bar(
 impl Plugin for AndroidOToolkit {
     fn activate(&mut self, ctx: &Context) -> Result<(), Error> {
         self.granted_capabilities = ctx.capabilities.iter().cloned().collect();
+        // 冷启动时 cached_project_root 可能尚未解析：尝试从宿主获取当前窗口项目，
+        // 使 load_state 使用的 scoped key 与运行时 save_active_device 写入的 scoped key 一致。
+        if self.cached_project_root.is_none()
+            && let Some(root) = host::invoking_project()
+                .and_then(|p| p.root().ok())
+                .map(|r| state::normalize_project_root(&r))
+        {
+            self.cached_project_root = Some(root);
+        }
         // Fast storage-only hydration during activate (zero external CLI calls).
         self.state = state::load_state(self.cached_project_root.as_deref());
         if let Some(serial) = &self.state.active_device_serial {
@@ -4935,8 +4949,13 @@ mod tests {
             let inv = mock.invocation();
             let dev = plugin.resolve_active_device(Some(&inv)).expect("auto-select single online");
             assert_eq!(dev.serial, "3A121FDH300012");
+            // 活跃设备 key 现在是项目 scoped（MockHost 默认 root="/project"）。
+            let active_key = state::scoped_project_key(
+                state::KEY_ACTIVE_DEVICE,
+                plugin.cached_project_root.as_deref(),
+            );
             assert_eq!(
-                mock.storage().get(state::KEY_ACTIVE_DEVICE).map(String::as_str),
+                mock.storage().get(&active_key).map(String::as_str),
                 Some("3A121FDH300012")
             );
 
@@ -4970,8 +4989,13 @@ mod tests {
             let inv = mock.invocation();
             let dev = plugin.resolve_active_device(Some(&inv)).expect("multi-device pick");
             assert_eq!(dev.serial, "192.168.1.23:5555");
+            // 活跃设备 key 是项目 scoped（MockHost 默认 root="/project"）。
+            let active_key = state::scoped_project_key(
+                state::KEY_ACTIVE_DEVICE,
+                plugin.cached_project_root.as_deref(),
+            );
             assert_eq!(
-                mock.storage().get(state::KEY_ACTIVE_DEVICE).map(String::as_str),
+                mock.storage().get(&active_key).map(String::as_str),
                 Some("192.168.1.23:5555")
             );
         }

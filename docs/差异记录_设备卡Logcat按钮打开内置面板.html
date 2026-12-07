@@ -73,7 +73,8 @@
   <div class="meta">
     日期：2026-12-04 · 类型：<span class="tag tag-change">行为变更</span> ·
     关联 Issue：<a href="https://github.com/lyl21/openidea_android_devtool/issues/3">#3</a> ·
-    <a href="https://github.com/lyl21/openidea_android_devtool/issues/4">#4</a>
+    <a href="https://github.com/lyl21/openidea_android_devtool/issues/4">#4</a> ·
+    <a href="https://github.com/lyl21/openidea_android_devtool/issues/6">#6</a>
   </div>
 
   <h2>一、现象</h2>
@@ -160,6 +161,19 @@
     <li><b>根因</b>：面板隐藏时 <code>pagehide</code> 触发 <code>killActivePty()</code>，清空 <code>activeSessionId</code> 并发送 <code>pty-kill</code>，但未重置 <code>streamState</code>，仍残留 <code>streaming</code>；重新进入时续流条件依赖 <code>streamState !== "streaming"</code>，故跳过重启，PTY 已死却保持流式假象。</li>
     <li><b>修复</b>：<code>killActivePty()</code> 同步把 <code>streamState</code> 置为 <code>stopped</code>；<code>applyHostContext</code> 续流条件改为仅判断 <code>!activeSessionId</code>；新增 <code>pageshow</code> / <code>visibilitychange</code> 恢复逻辑，无活动会话时重新拉起 <code>adb logcat</code>。</li>
   </ul>
+
+  <h2>七、项目级隔离：活跃设备与 Logcat 过滤状态（Issue #6）</h2>
+  <p>现象：多项目场景下，部分持久化/内存状态未按项目隔离：<code>active_device</code> 原为全局 key，项目 A 记住的设备串到项目 B；<code>logcat_app_only</code>（<code>package:mine</code> 记忆）在切换项目时不重置，沿用上一项目选择。</p>
+  <table>
+    <tr><th>缺陷</th><th>修复</th></tr>
+    <tr><td><code>KEY_ACTIVE_DEVICE</code> 全局限定，跨项目串设备</td>
+        <td>改为项目 scoped key：<code>android.active_device.&lt;fnv1a(项目根)&gt;</code>；<code>save_active_device</code> 新增 <code>project_root</code> 参数；无项目上下文时退化为全局 key 兼容旧行为。</td></tr>
+    <tr><td><code>logcat_app_only</code> 内存记忆跨项目残留</td>
+        <td><code>ensure_loaded</code> 在项目根变化的重载路径中重置 <code>logcat_app_only = None</code>。</td></tr>
+    <tr><td>冷启动 scoped key 不一致（<code>activate</code> 时项目根未解析）</td>
+        <td><code>activate</code> 在 <code>cached_project_root.is_none()</code> 时从宿主 <code>invoking_project()</code> 解析，保证 <code>load_state</code> 与运行时写入使用同一 key。</td></tr>
+  </table>
+  <p>验证：<code>cargo test</code> 120 项全部通过；<code>cargo clippy --all-targets</code> 零警告；<code>dist/plugin.wasm</code> 已重建并校验 md5 与 target 产物一致。</p>
 </main>
 </body>
 </html>
