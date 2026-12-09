@@ -74,7 +74,8 @@
     日期：2026-12-04 · 类型：<span class="tag tag-change">行为变更</span> ·
     关联 Issue：<a href="https://github.com/lyl21/openidea_android_devtool/issues/3">#3</a> ·
     <a href="https://github.com/lyl21/openidea_android_devtool/issues/4">#4</a> ·
-    <a href="https://github.com/lyl21/openidea_android_devtool/issues/6">#6</a>
+    <a href="https://github.com/lyl21/openidea_android_devtool/issues/6">#6</a> ·
+    <a href="https://github.com/lyl21/openidea_android_devtool/issues/7">#7</a>
   </div>
 
   <h2>一、现象</h2>
@@ -174,6 +175,17 @@
         <td><code>activate</code> 在 <code>cached_project_root.is_none()</code> 时从宿主 <code>invoking_project()</code> 解析，保证 <code>load_state</code> 与运行时写入使用同一 key。</td></tr>
   </table>
   <p>验证：<code>cargo test</code> 120 项全部通过；<code>cargo clippy --all-targets</code> 零警告；<code>dist/plugin.wasm</code> 已重建并校验 md5 与 target 产物一致。</p>
+
+  <h2>八、Build, Install &amp; Run 长构建被回收后只剩 build（Issue #7）</h2>
+  <p>现象：设备卡点击 <b>Build, Install &amp; Run</b> 后，Gradle 构建耗时经常超过 5 分钟；构建明明成功，但<strong>没有任何 install/launch 发生，且完全静默</strong>（无 Deploy Failed、无 Build Stopped 通知）。</p>
+  <table>
+    <tr><th>原因</th><th>修复</th></tr>
+    <tr><td><code>cmd_build_and_run</code> 仅把待部署管线写入插件 wasm 实例<strong>内存</strong> <code>pending_deploys</code>（HashMap）后立即返回；宿主默认空闲回收阈值 <code>idle_timeout=300s</code>，长构建期间插件空闲被 <code>reclaim</code>，实例按 <code>default()</code> 重建时内存状态丢失。</td>
+        <td><b>持久化待部署意图</b>：新增项目级 storage key <code>android.pending_deploys</code>（<code>scoped_project_key</code> 隔离），<code>save_pending_deploys</code>/<code>load_pending_deploys</code> 读写整张 JSON；空 map 删除 key。</td></tr>
+    <tr><td>重建后的实例收到 <code>RunExited</code>：分支 1 按 <code>run_id</code> 匹配 <code>pending_deploys</code> miss；分支 2 靠 <code>config</code>（<code>android-gradle</code>）反查动态 RunConfiguration 不满足 <code>android-run.</code> 前缀 → 静默 <code>continue</code>。</td>
+        <td><code>ensure_loaded</code> 冷启动/项目切换时从 storage 恢复 <code>pending_deploys</code>；<code>cmd_build_and_run</code> insert 后立即持久化；<code>handle_events</code> 消费（remove）后立即持久化，避免同一 <code>run_id</code> 重复 deploy。</td></tr>
+  </table>
+  <p>验证：新增测试 <code>pending_deploys_survive_instance_reclaim_and_resume_deploy_on_run_exited</code>（drop 旧实例后用 <code>default()</code> 重建模拟 reclaim，RunExited 到达后 ADB install + am start 均执行）；<code>cargo test</code> 121 项通过；<code>cargo clippy --all-targets</code> 零警告；<code>dist/plugin.wasm</code> 已重建并校验一致。</p>
 </main>
 </body>
 </html>

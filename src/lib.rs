@@ -187,6 +187,10 @@ impl AndroidOToolkit {
         // 该状态不属于 `PersistedState`（未持久化），不回带到同进程的其他项目。
         self.logcat_app_only = None;
 
+        // 恢复本项目待部署管线：宿主可能已回收空闲实例（默认 idle_timeout=300s），
+        // 内存 HashMap 随之丢失；从 storage 恢复后，RunExited 到达时能续上 install/launch。
+        self.pending_deploys = state::load_pending_deploys(self.cached_project_root.as_deref());
+
         if let Some(serial) = &self.state.active_device_serial {
             self.expanded_nodes.insert(device_key(serial));
         }
@@ -1107,6 +1111,9 @@ impl AndroidOToolkit {
         // Keyed by module_gradle_path: supersedes any older in-flight build for this module.
         self.pending_deploys
             .insert(pipeline.module_gradle_path.clone(), pipeline);
+        // 持久化待部署意图：宿主回收空闲实例（默认 300s）后内存态丢失，
+        // RunExited 到达时需要靠 storage 恢复才能续上 install/launch。
+        state::save_pending_deploys(self.cached_project_root.as_deref(), &self.pending_deploys);
         self.last_status = msg.clone();
         self.sync_devices_view();
         Ok(msg)
@@ -3626,6 +3633,11 @@ impl Plugin for AndroidOToolkit {
                 let Some(pipeline) = self.pending_deploys.remove(&module_key) else {
                     continue;
                 };
+                // 消费后立即持久化（清空即删 key），避免同一 run_id 在实例重建后重复 deploy。
+                state::save_pending_deploys(
+                    self.cached_project_root.as_deref(),
+                    &self.pending_deploys,
+                );
                 if aborted || status != Some(0) {
                     let msg = format!(
                         "Gradle build {} for {} (status={status:?})",
@@ -5338,6 +5350,129 @@ mod tests {
             .filter(|r| r.args.iter().any(|a| a == "install"))
             .count();
         assert_eq!(prev_installs, after_installs);
+    }
+
+    #[test]
+    fn pending_deploys_survive_instance_reclaim_and_resume_deploy_on_run_exited() {
+        // 模拟宿主 `reclaim`：构建期间（默认 >300s）插件 wasm 实例被回收后按 default 重建，
+        // 内存 `pending_deploys` 丢失；本测试验证持久化到 storage 后能在新实例上恢复并续上 install/launch。
+        let mock = MockHost::install().with_capabilities(&[
+            "project.read",
+            "storage",
+            "process:adb",
+            "process:gradle",
+        ]);
+        mock.set_project_root(Some("/work/shop"));
+        mock.add_file("settings.gradle.kts", r#"include(":app")"#);
+        mock.add_file(
+            "app/build.gradle.kts",
+            r#"
+            plugins { id("com.android.application") }
+            android {
+                namespace = "com.example.shop"
+                defaultConfig { applicationId = "com.example.shop" }
+                buildTypes { getByName("debug") { applicationIdSuffix = ".debug" } }
+            }
+            "#,
+        );
+        mock.add_file(
+            "app/src/main/AndroidManifest.xml",
+            r#"
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                <application>
+                    <activity android:name=".MainActivity">
+                        <intent-filter>
+                            <action android:name="android.intent.action.MAIN" />
+                            <category android:name="android.intent.category.LAUNCHER" />
+                        </intent-filter>
+                    </activity>
+                </application>
+            </manifest>
+            "#,
+        );
+        mock.add_file(
+            "app/build/outputs/apk/debug/output-metadata.json",
+            r#"{"version":3,"elements":[{"outputFile":"app-debug.apk"}]}"#,
+        );
+        mock.add_file("app/build/outputs/apk/debug/app-debug.apk", "apk");
+        mock.set_run_configurations(vec![PluginRunConfiguration {
+            id: gradle_run::RUN_DETECTOR_GRADLE_ID.into(),
+            name: "Android Gradle".into(),
+            program: "gradle".into(),
+            args: vec![],
+            cwd: None,
+            test: false,
+            framework: None,
+        }]);
+        mock.on_process("adb", |args, _| {
+            if args == ["devices", "-l"] {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "List of devices attached\nemulator-5554 device model:Pixel_API_37\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            if args.iter().any(|a| a == "install") {
+                return Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "Performing Streamed Install\nSuccess\n".into(),
+                    stderr: String::new(),
+                });
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: "Starting: Intent\n".into(),
+                stderr: String::new(),
+            })
+        });
+
+        let inv = mock.invocation();
+        let mut plugin = AndroidOToolkit::default();
+        plugin
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate");
+
+        // 启动 build → 进入 pending_deploys 并持久化。
+        plugin
+            .run_command("app.build-and-run", &inv, None)
+            .expect("build");
+        let runs = mock.configuration_runs();
+        assert_eq!(runs.len(), 1);
+        let run_id = runs[0].0.clone();
+        // 触发一次设备刷新，确保活跃设备序列化并持久化到项目 scope，供新实例恢复。
+        assert!(
+            mock.process_runs().iter().any(|r| r.args.contains(&"devices".into())),
+            "expected device refresh during build-and-run"
+        );
+
+        // 模拟实例回收：内存态全部丢失，新实例以 default 重建（storage 不受影响）。
+        drop(plugin);
+        let mut rebuilt = AndroidOToolkit::default();
+        rebuilt
+            .activate(&mock.context("owliao.android-otoolkit"))
+            .expect("activate rebuilt");
+
+        // RunExited 到达，新实例应从 storage 恢复 pending_deploys 并续上 install/start。
+        let exited = Event::Other {
+            kind: "run-exited".into(),
+            data: serde_json::json!({
+                "id": run_id,
+                "config": gradle_run::RUN_DETECTOR_GRADLE_ID,
+                "status": 0,
+                "killed": false
+            })
+            .to_string(),
+        };
+        rebuilt.handle_events(&[exited], &inv);
+        let runs = mock.process_runs();
+        assert!(
+            runs.iter().any(|r| r.args.iter().any(|a| a == "install")),
+            "post-reclaim RunExited should resume ADB install"
+        );
+        assert!(
+            runs.iter().any(|r| r.args.iter().any(|a| a == "start")),
+            "post-reclaim RunExited should resume ADB start"
+        );
     }
 
     #[test]

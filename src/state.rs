@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+
 use openidea_plugin::host;
 
-use crate::models::{AppTargetOverride, PersistedState, ScrcpyOptions};
+use crate::models::{AppTargetOverride, PendingDeployPipeline, PersistedState, ScrcpyOptions};
 
 /// Project-scoped storage key prefix for the last active Android device serial.
 /// （每个项目记住自己的活跃设备，避免跨项目串设备。）
@@ -15,6 +17,10 @@ pub const KEY_RECENT_DEEPLINKS: &str = "android.recent_deeplinks";
 pub const KEY_SCRCPY_OPTS: &str = "android.scrcpy_opts";
 /// Project-scoped storage key prefix for cached Version Catalog remote updates.
 pub const KEY_CATALOG_UPDATES: &str = "android.catalog_updates";
+/// Project-scoped storage key prefix for pending Gradle build → install → launch pipelines.
+/// （宿主会回收空闲插件实例，内存中的 pending_deploys 会随实例销毁丢失；
+/// 持久化后 RunExited 到达时可在新建实例上恢复，保证 build 成功后仍能续上 install/launch。）
+pub const KEY_PENDING_DEPLOYS: &str = "android.pending_deploys";
 
 /// Maximum number of recent Wi-Fi endpoints retained in LRU order.
 pub const MAX_RECENT_WIFI: usize = 8;
@@ -191,6 +197,31 @@ pub fn record_recent_deep_link(
 pub fn save_scrcpy_options(opts: &ScrcpyOptions) {
     if let Ok(encoded) = serde_json::to_string(opts) {
         let _ = host::storage::set(KEY_SCRCPY_OPTS, &encoded);
+    }
+}
+
+/// Loads pending deploy pipelines for `project_root`（实例回收后恢复 build → install → launch 意图）。
+pub fn load_pending_deploys(
+    project_root: Option<&str>,
+) -> HashMap<String, PendingDeployPipeline> {
+    let key = scoped_project_key(KEY_PENDING_DEPLOYS, project_root);
+    host::storage::get(&key)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// Persists pending deploy pipelines for `project_root`；空 map 时删除 key，避免残留旧意图。
+pub fn save_pending_deploys(
+    project_root: Option<&str>,
+    pipelines: &HashMap<String, PendingDeployPipeline>,
+) {
+    let key = scoped_project_key(KEY_PENDING_DEPLOYS, project_root);
+    if pipelines.is_empty() {
+        let _ = host::storage::delete(&key);
+    } else if let Ok(encoded) = serde_json::to_string(pipelines) {
+        let _ = host::storage::set(&key, &encoded);
     }
 }
 
