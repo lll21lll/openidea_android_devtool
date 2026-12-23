@@ -6768,6 +6768,7 @@ okhttp = "com.squareup.okhttp3:okhttp:4.11.0"
             device_name: None,
             transport_id: None,
             android_version: None,
+            hardware_serial: None,
         };
         let (capped, _) = build_device_status_bar(true, None, &[long_dev], Some("USB123"));
         assert!(capped.text.len() <= 128);

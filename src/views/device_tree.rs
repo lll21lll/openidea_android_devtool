@@ -630,6 +630,7 @@ mod tests {
             device_name: None,
             transport_id: None,
             android_version: Some("14".into()),
+            hardware_serial: None,
         };
         let wifi = Device {
             serial: "192.168.1.23:5555".into(),
@@ -643,6 +644,7 @@ mod tests {
             device_name: None,
             transport_id: None,
             android_version: None,
+            hardware_serial: None,
         };
         let devices = vec![usb, wifi];
         let mut expanded = HashSet::new();

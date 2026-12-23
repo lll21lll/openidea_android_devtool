@@ -20,6 +20,10 @@ pub struct DashboardDeviceItem {
     pub is_usb: bool,
     pub is_wifi: bool,
     pub android_version: Option<String>,
+    /// Hardware serial reported by an online Wi-Fi endpoint (`ro.serialno`), used
+    /// by the dashboard to merge it with the same device's USB entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware_serial: Option<String>,
 }
 
 impl DashboardDeviceItem {
@@ -42,6 +46,7 @@ impl DashboardDeviceItem {
             is_usb: matches!(dev.transport, DeviceTransport::Usb),
             is_wifi: matches!(dev.transport, DeviceTransport::Wifi { .. }),
             android_version: dev.android_version.clone(),
+            hardware_serial: dev.hardware_serial.clone(),
         }
     }
 }

@@ -11,6 +11,9 @@
     noticeBanner: document.getElementById("notice-banner"),
     devicesBadge: document.getElementById("devices-badge"),
     devicesList: document.getElementById("devices-list"),
+    deviceTools: document.getElementById("device-tools"),
+    deviceToolsGrid: document.getElementById("device-tools-grid"),
+    deviceToolsTarget: document.getElementById("device-tools-target"),
     btnLaunchAvd: document.getElementById("btn-launch-avd"),
     btnConfigureApp: document.getElementById("btn-configure-app"),
     appCard: document.getElementById("app-card"),
@@ -384,7 +387,7 @@
   }
 
   function renderTopStatus() {
-    const onlineCount = state.devices.filter((d) => d.isOnline).length;
+    const onlineCount = mergeDeviceGroups(state.devices).filter((g) => g.isOnline).length;
     if (state.envError) {
       els.statusDot.className = "status-dot error";
     } else if (onlineCount > 0) {
@@ -438,6 +441,69 @@
     els.envBanner.appendChild(detail);
   }
 
+  function formatAndroidVersion(version) {
+    if (!version) return "";
+    return /^\d+(\.\d+)?$/.test(version) ? "Android " + version : "API " + version;
+  }
+
+  // Merges a Wi-Fi ADB entry with the USB entry of the same physical device.
+  // Wi-Fi endpoints report `hardwareSerial` (ro.serialno), which equals the USB serial.
+  function mergeDeviceGroups(devices) {
+    const order = [];
+    const byKey = new Map();
+    for (const dev of devices) {
+      const key = dev.isWifi && dev.hardwareSerial ? dev.hardwareSerial : dev.serial;
+      let group = byKey.get(key);
+      if (!group) {
+        group = { key, entries: [] };
+        byKey.set(key, group);
+        order.push(group);
+      }
+      group.entries.push(dev);
+    }
+    return order.map(buildDeviceView);
+  }
+
+  function buildDeviceView(group) {
+    const entries = group.entries;
+    const usb = entries.find((d) => d.isUsb) || null;
+    const wifi = entries.find((d) => d.isWifi) || null;
+    const activeOnline = entries.find((d) => d.isActive && d.isOnline) || null;
+    const online = entries.filter((d) => d.isOnline);
+    const primary =
+      activeOnline ||
+      (usb && usb.isOnline ? usb : null) ||
+      online[0] ||
+      entries.find((d) => d.isActive) ||
+      usb ||
+      entries[0];
+    const transports = [];
+    for (const d of entries) {
+      const label = d.isUsb ? "USB" : d.isWifi ? "Wi-Fi" : d.transport;
+      if (!transports.includes(label)) transports.push(label);
+    }
+    const androidVersion = entries.map((d) => d.androidVersion).find(Boolean) || null;
+    return {
+      entries,
+      usb,
+      wifi,
+      primary,
+      primarySerial: primary.serial,
+      serial: usb ? usb.serial : primary.serial,
+      serialTitle: entries
+        .map((d) => (d.isUsb ? "USB: " : d.isWifi ? "Wi-Fi: " : "") + d.serial)
+        .join(" · "),
+      displayName: primary.displayName,
+      androidVersion,
+      transportLabel: transports.join(" + "),
+      isOnline: online.length > 0,
+      isActive: entries.some((d) => d.isActive),
+      state: primary.state,
+      isUsb: Boolean(usb),
+      isWifi: Boolean(wifi),
+    };
+  }
+
   function renderDevices() {
     clear(els.devicesList);
 
@@ -486,80 +552,39 @@
       return;
     }
 
-    const showExpandedActions = (dev) => dev.isActive || state.devices.length === 1;
-
-    for (const dev of state.devices) {
+    for (const dev of mergeDeviceGroups(state.devices)) {
       const card = document.createElement("div");
-      card.className =
-        "device-card" + (dev.isActive ? " active" : " clickable");
+      card.className = "device-card" + (dev.isActive ? " active" : "") + (dev.isOnline ? " clickable" : "");
 
-      if (!dev.isActive) {
+      if (dev.isOnline && !dev.isActive) {
+        card.setAttribute("role", "button");
+        card.setAttribute("tabindex", "0");
+        card.title = "Click to make active";
         card.addEventListener("click", () => {
-          post({ type: "selectDevice", serial: dev.serial });
+          post({ type: "selectDevice", serial: dev.primarySerial });
+        });
+        card.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            post({ type: "selectDevice", serial: dev.primarySerial });
+          }
         });
       }
 
-      // Row 1: status dot + name + pills
+      // Line 1: status dot + name + contextual action
       const top = document.createElement("div");
-      top.className = "device-top";
-
-      const nameWrap = document.createElement("div");
-      nameWrap.className = "device-name-wrap";
+      top.className = "device-card-top";
 
       const dot = document.createElement("span");
       dot.className =
         "status-dot " + (dev.isOnline ? "online" : dev.state === "offline" ? "error" : "warn");
-      nameWrap.appendChild(dot);
+      top.appendChild(dot);
 
       const name = document.createElement("span");
       name.className = "device-name";
       name.textContent = dev.displayName;
       name.title = dev.displayName;
-      nameWrap.appendChild(name);
-      top.appendChild(nameWrap);
-
-      const badges = document.createElement("div");
-      badges.className = "device-badges";
-
-      const transportPill = document.createElement("span");
-      transportPill.className = "pill";
-      transportPill.textContent = dev.transport;
-      badges.appendChild(transportPill);
-
-      if (dev.androidVersion) {
-        const verPill = document.createElement("span");
-        verPill.className = "pill";
-        verPill.textContent = "API " + dev.androidVersion;
-        if (/^\d+(\.\d+)?$/.test(dev.androidVersion)) {
-          verPill.textContent = "Android " + dev.androidVersion;
-        }
-        badges.appendChild(verPill);
-      }
-
-      if (!dev.isOnline) {
-        const stPill = document.createElement("span");
-        stPill.className = "pill " + (dev.state === "offline" ? "danger" : "warn");
-        stPill.textContent = dev.state.replace("_", " ");
-        badges.appendChild(stPill);
-      } else if (dev.isActive) {
-        const actPill = document.createElement("span");
-        actPill.className = "pill accent";
-        actPill.textContent = "Active";
-        badges.appendChild(actPill);
-      }
-
-      top.appendChild(badges);
-      card.appendChild(top);
-
-      // Row 2: serial + contextual pill button
-      const meta = document.createElement("div");
-      meta.className = "device-meta";
-
-      const serial = document.createElement("span");
-      serial.className = "device-serial";
-      serial.textContent = dev.serial;
-      serial.title = dev.serial;
-      meta.appendChild(serial);
+      top.appendChild(name);
 
       if (!dev.isOnline) {
         const fixBtn = document.createElement("button");
@@ -568,19 +593,32 @@
         fixBtn.textContent = "Diagnose / Retry";
         fixBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          post({ type: "deviceAction", serial: dev.serial, action: "fix_status" });
+          post({ type: "deviceAction", serial: dev.primarySerial, action: "fix_status" });
         });
-        meta.appendChild(fixBtn);
+        top.appendChild(fixBtn);
       } else if (!dev.isActive) {
         const useBtn = document.createElement("button");
         useBtn.type = "button";
-        useBtn.className = "mini-pill-btn";
+        useBtn.className = "mini-pill-btn use";
+        useBtn.tabIndex = -1;
         useBtn.textContent = "Use";
         useBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          post({ type: "selectDevice", serial: dev.serial });
+          post({ type: "selectDevice", serial: dev.primarySerial });
         });
-        meta.appendChild(useBtn);
+        top.appendChild(useBtn);
+      } else if (dev.wifi) {
+        // Same physical device is reachable over both USB and Wi-Fi: offer to drop the Wi-Fi leg.
+        const discBtn = document.createElement("button");
+        discBtn.type = "button";
+        discBtn.className = "mini-pill-btn danger";
+        discBtn.title = "Disconnect Wi-Fi ADB (" + dev.wifi.serial + ")";
+        discBtn.textContent = "Disconnect";
+        discBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          post({ type: "deviceAction", serial: dev.wifi.serial, action: "wifi_disconn" });
+        });
+        top.appendChild(discBtn);
       } else if (dev.isUsb) {
         const wifiBtn = document.createElement("button");
         wifiBtn.type = "button";
@@ -590,55 +628,92 @@
         wifiBtn.appendChild(document.createTextNode("To Wi-Fi"));
         wifiBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          post({ type: "deviceAction", serial: dev.serial, action: "wifi_switch" });
+          post({ type: "deviceAction", serial: dev.usb.serial, action: "wifi_switch" });
         });
-        meta.appendChild(wifiBtn);
-      } else if (dev.isWifi) {
-        const discBtn = document.createElement("button");
-        discBtn.type = "button";
-        discBtn.className = "mini-pill-btn danger";
-        discBtn.title = "Disconnect Wi-Fi ADB device";
-        discBtn.textContent = "Disconnect";
-        discBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          post({ type: "deviceAction", serial: dev.serial, action: "wifi_disconn" });
-        });
-        meta.appendChild(discBtn);
+        top.appendChild(wifiBtn);
       }
+      card.appendChild(top);
 
+      // Line 2: serial + transport/version/state
+      const meta = document.createElement("div");
+      meta.className = "device-card-meta";
+
+      const serial = document.createElement("span");
+      serial.className = "device-serial";
+      serial.textContent = dev.serial;
+      serial.title = dev.serialTitle;
+      meta.appendChild(serial);
+
+      const tagParts = [dev.transportLabel];
+      const ver = formatAndroidVersion(dev.androidVersion);
+      if (ver) tagParts.push(ver);
+      const tags = document.createElement("span");
+      tags.className = "device-tags";
+      tags.textContent = tagParts.join(" · ");
+      tags.title = dev.serialTitle;
+      meta.appendChild(tags);
+
+      if (!dev.isOnline) {
+        const st = document.createElement("span");
+        st.className = "device-state " + (dev.state === "offline" ? "danger" : "warn");
+        st.textContent = dev.state.replace("_", " ");
+        meta.appendChild(st);
+      }
       card.appendChild(meta);
 
-      // Row 3: Symmetric 3x2 tool grid for online active device (or single device)
-      if (dev.isOnline && showExpandedActions(dev)) {
-        const grid = document.createElement("div");
-        grid.className = "device-actions-grid";
-        const devTools = [
-          { action: "scrcpy", label: "Scrcpy", icon: "screen", title: "Mirror screen with Scrcpy" },
-          { action: "logcat_app", label: "Logcat", icon: "logcat", title: "Open App-only Logcat" },
-          { action: "logcat_all", label: "All Logs", icon: "logsAll", title: "Open full device Logcat" },
-          { action: "files", label: "Files", icon: "folder", title: "Open Device File Explorer" },
-          { action: "shell", label: "Shell", icon: "terminal", title: "Open ADB Shell terminal" },
-          { action: "screenshot", label: "Shot", icon: "camera", title: "Capture screenshot to project" },
-        ];
-        for (const t of devTools) {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "dev-tile";
-          btn.title = t.title;
-          btn.appendChild(svgIcon(t.icon, 14));
-          const lbl = document.createElement("span");
-          lbl.textContent = t.label;
-          btn.appendChild(lbl);
-          btn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            post({ type: "deviceAction", serial: dev.serial, action: t.action });
-          });
-          grid.appendChild(btn);
-        }
-        card.appendChild(grid);
+      // Merged USB + Wi-Fi card: show the Wi-Fi endpoint explicitly on its own line.
+      if (dev.usb && dev.wifi) {
+        const wifiRow = document.createElement("div");
+        wifiRow.className = "device-card-wifi";
+        wifiRow.title = "Wi-Fi ADB endpoint " + dev.wifi.serial;
+        wifiRow.appendChild(svgIcon("wifi", 10));
+        const ep = document.createElement("span");
+        ep.textContent = dev.wifi.serial;
+        wifiRow.appendChild(ep);
+        card.appendChild(wifiRow);
       }
 
       els.devicesList.appendChild(card);
+    }
+  }
+
+  const DEVICE_TOOL_DEFS = [
+    { action: "scrcpy", label: "Scrcpy", icon: "screen", title: "Mirror screen with Scrcpy" },
+    { action: "logcat_app", label: "Logcat", icon: "logcat", title: "Open App-only Logcat" },
+    { action: "logcat_all", label: "All Logs", icon: "logsAll", title: "Open full device Logcat" },
+    { action: "files", label: "Files", icon: "folder", title: "Open Device File Explorer" },
+    { action: "shell", label: "Shell", icon: "terminal", title: "Open ADB Shell terminal" },
+    { action: "screenshot", label: "Shot", icon: "camera", title: "Capture screenshot to project" },
+  ];
+
+  function renderDeviceTools() {
+    clear(els.deviceToolsGrid);
+    const online = mergeDeviceGroups(state.devices).filter((g) => g.isOnline);
+    const target = online.find((g) => g.isActive) || online[0];
+    if (!target) {
+      els.deviceTools.classList.add("hidden");
+      return;
+    }
+    els.deviceTools.classList.remove("hidden");
+    els.deviceToolsTarget.textContent = target.displayName;
+    els.deviceToolsTarget.title =
+      "Actions apply to " + target.displayName + " (" + target.serialTitle + ")";
+
+    for (const t of DEVICE_TOOL_DEFS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "dev-tile";
+      btn.title = t.title + " · " + target.displayName;
+      btn.appendChild(svgIcon(t.icon, 13));
+      const lbl = document.createElement("span");
+      lbl.textContent = t.label;
+      btn.appendChild(lbl);
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!target.isActive) post({ type: "selectDevice", serial: target.primarySerial });
+        post({ type: "deviceAction", serial: target.primarySerial, action: t.action });
+      });
+      els.deviceToolsGrid.appendChild(btn);
     }
   }
 
@@ -845,6 +920,7 @@
     }
     renderEnvBanner();
     renderDevices();
+    renderDeviceTools();
     renderAppCard();
     renderRecent();
     renderViewMode();

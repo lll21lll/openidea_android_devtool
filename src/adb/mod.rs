@@ -117,6 +117,23 @@ pub fn query_android_version(serial: &str) -> Option<String> {
     }
 }
 
+/// Best-effort query of a device's hardware serial (`ro.serialno`).
+///
+/// Wi-Fi ADB endpoints use `<ip>:<port>` as their serial, so this lets the
+/// dashboard correlate a Wi-Fi entry with the same device's USB entry.
+pub fn query_hardware_serial(serial: &str) -> Option<String> {
+    let out = run_adb_for_device_raw(serial, &["shell", "getprop", "ro.serialno"]).ok()?;
+    if out.status != Some(0) {
+        return None;
+    }
+    let value = out.stdout.trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_owned())
+    }
+}
+
 fn subcommand_label(args: &[&str]) -> String {
     if args.len() >= 3 && args[0] == "-s" {
         args[2..].iter().take(2).copied().collect::<Vec<_>>().join(" ")

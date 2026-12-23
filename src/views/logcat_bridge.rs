@@ -450,6 +450,7 @@ mod tests {
             device_name: None,
             transport_id: None,
             android_version: Some("16".into()),
+            hardware_serial: None,
         }
     }
 

@@ -43,6 +43,10 @@ pub struct Device {
     pub transport_id: Option<String>,
     #[serde(default)]
     pub android_version: Option<String>,
+    /// Hardware serial (`ro.serialno`) for online Wi-Fi endpoints, used to merge
+    /// a Wi-Fi ADB entry with its USB entry for the same physical device.
+    #[serde(default)]
+    pub hardware_serial: Option<String>,
 }
 
 impl Device {

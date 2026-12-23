@@ -2,7 +2,7 @@ use std::net::Ipv4Addr;
 
 use openidea_plugin::{Error, host};
 
-use crate::adb::{query_android_version, run_adb, run_adb_for_device, run_adb_for_device_raw, run_adb_raw};
+use crate::adb::{query_android_version, query_hardware_serial, run_adb, run_adb_for_device, run_adb_for_device_raw, run_adb_raw};
 use crate::error::{AdbErrorContext, OToolkitError, RecoveryAction, diagnose_adb_output};
 use crate::models::{Device, DeviceState, DeviceTransport};
 use crate::validation::{validate_pairing_code, validate_serial, validate_wifi_endpoint};
@@ -69,6 +69,7 @@ pub fn parse_adb_devices_l(stdout: &str) -> Vec<Device> {
             device_name,
             transport_id,
             android_version: None,
+            hardware_serial: None,
         });
     }
 
@@ -214,6 +215,11 @@ pub fn list_devices(enrich_android_version: bool) -> Result<Vec<Device>, OToolki
         for dev in &mut devices {
             if dev.state.is_online() {
                 dev.android_version = query_android_version(&dev.serial);
+                // A Wi-Fi endpoint's serial is <ip>:<port>; ask the device for its
+                // hardware serial so the dashboard can merge it with the USB entry.
+                if matches!(dev.transport, DeviceTransport::Wifi { .. }) {
+                    dev.hardware_serial = query_hardware_serial(&dev.serial);
+                }
             }
         }
     }
