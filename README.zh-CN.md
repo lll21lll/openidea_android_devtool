@@ -1,6 +1,11 @@
-# OpenIDEA Android OToolkit
+# OpenIDEA Android OToolkit (Fork)
 
 [English](./README.md) | **简体中文**
+
+> [!IMPORTANT]
+> **社区分叉版本。** 本仓库是 owliao 的 Android OToolkit（MIT）的 fork，由 **lyl21** 维护。
+> 分叉新增：紧凑的设备 grid 卡片、独立提炼的 **Device Tools** 共用工具栏、同一物理设备的 USB / Wi-Fi ADB 条目合并（通过 `ro.serialno` 关联）等。
+> 使用独立插件 ID `lyl21.android-otoolkit`，可与上游插件并存安装。
 
 > [!NOTE]
 > **状态：持续开发中（WIP）· 使用 AI 开发**  
@@ -8,9 +13,9 @@
 
 专为 **OpenIDEA** 打造的一站式 Android 开发与真机调试效率插件 —— 将现代卡片式设备面板、状态栏与顶部工具栏设备快捷切换、ADB Wi-Fi 无线调试、ADB Idea 常用指令、专业 WebView Logcat、设备文件浏览器（支持 `run-as` 应用私有沙盒）、二进制 APK 分析器、Android `R.*`/`@res` 资源跳转与内联取色器、Gradle Version Catalog 智能升级、VectorDrawable 实时预览、AVD 模拟器管理与 Scrcpy 投屏深度集成至 IDE 中。
 
-- **插件 ID**：`owliao.android-otoolkit`
-- **当前版本**：`0.5.1`
-- **作者**：`owliao <owliao@outlook.com>`
+- **插件 ID**：`lyl21.android-otoolkit`
+- **当前版本**：`0.6.0`
+- **作者**：`owliao <owliao@outlook.com>`（上游）、`lyl21`（fork 维护者）
 - **运行环境**：OpenIDEA `^1.16`（`wasm32-wasip2`，UI 零阻塞，WebView 零打包依赖）
 
 ---

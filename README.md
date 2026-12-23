@@ -1,6 +1,11 @@
-# OpenIDEA Android OToolkit
+# OpenIDEA Android OToolkit (Fork)
 
 **English** | [简体中文](./README.zh-CN.md)
+
+> [!IMPORTANT]
+> **Community fork.** This repository is a fork of owliao's Android OToolkit (MIT), maintained by **lyl21**.
+> Fork-specific changes: compact grid device cards, a dedicated shared **Device Tools** section, and merging the USB and Wi-Fi ADB entries of the same physical device (via `ro.serialno`).
+> Published under its own plugin id `lyl21.android-otoolkit`; it can be installed alongside the upstream plugin.
 
 > [!NOTE]
 > **Status: Active Development (WIP) · Built with AI**  
@@ -8,9 +13,9 @@
 
 All-in-one Android development, device debugging, and power-tools plugin for **OpenIDEA** — bringing a modern card-based Device Dashboard, real-time Status Bar & Toolbar device switcher, ADB Wi-Fi, ADB Idea actions, WebView Logcat, Device File Explorer (with `run-as` App Sandbox), Binary APK Analyzer, Android `R.*`/`@res` navigation & inline Color Picker, Gradle Version Catalog upgrades, VectorDrawable live preview, AVD Emulator launcher, and Scrcpy mirroring directly into your IDE.
 
-- **Plugin ID**: `owliao.android-otoolkit`
-- **Version**: `0.5.1`
-- **Author**: `owliao <owliao@outlook.com>`
+- **Plugin ID**: `lyl21.android-otoolkit`
+- **Version**: `0.6.0`
+- **Authors**: `owliao <owliao@outlook.com>` (upstream), `lyl21` (fork maintainer)
 - **Target Runtime**: OpenIDEA `^1.16` (`wasm32-wasip2`, zero-blocking UI, zero-bundler WebViews)
 
 ---
